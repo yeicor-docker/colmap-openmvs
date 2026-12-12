@@ -35,7 +35,7 @@ Place your images in a directory with a subfolder called `images/` and/or `video
 
 If you provide videos, keyframes are automatically extracted into `images/` on the first pipeline run. You may provide both `images/` and `videos/` simultaneously — existing images are preserved and videos add additional frames.
 
-Frames are sampled at 2 fps by default. Set `EXTRACT_KEYFRAMES_FPS` (for example `1` or `0.5`) to trade reconstruction detail for processing speed.
+Video keyframes are selected by feature overlap rather than a fixed frame rate: features are tracked from the last keyframe, and a new frame is added when the shared view drops too low, preferring the sharpest frame in a short buffer. This avoids blurry and redundant frames. Tune the selection with `EXTRACT_KEYFRAMES_OVERLAP` (default `0.85`) or `EXTRACT_KEYFRAMES_MAX_DIMENSION` (default `1920`); see the pipeline `--help` for all `EXTRACT_KEYFRAMES_*` options.
 
 2. **(Optional) Add a custom config**  
 

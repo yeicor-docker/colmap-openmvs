@@ -162,6 +162,7 @@ RUN --mount=type=cache,target=/opt/vcpkg/cache,sharing=locked \
 # Build OpenMVS
 ###############################################################################
 COPY openMVS openMVS
+COPY tools tools
 RUN --mount=type=cache,target=/opt/vcpkg/cache,sharing=locked \
     set -Eeuo pipefail; \
     export TRIPLET="$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')-linux"; \
@@ -202,6 +203,21 @@ RUN --mount=type=cache,target=/opt/vcpkg/cache,sharing=locked \
     fi; \
     cmake --build openMVS/mybuild -j"$(nproc)"; \
     cmake --install openMVS/mybuild --prefix /build/install; \
+    OPENCV_CONFIG="$(find openMVS/mybuild/vcpkg_installed -path '*/share/opencv4/OpenCVConfig.cmake' -print -quit)"; \
+    if [ -z "$OPENCV_CONFIG" ]; then \
+        echo "OpenCV CMake config not found under openMVS/mybuild/vcpkg_installed" >&2; \
+        exit 1; \
+    fi; \
+    cmake -S tools/select_keyframes -B /tmp/select_keyframes-build -G Ninja \
+        -DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
+        -DCMAKE_TOOLCHAIN_FILE=${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake \
+        -DVCPKG_TARGET_TRIPLET=${TRIPLET} \
+        -DVCPKG_INSTALLED_DIR=/build/openMVS/mybuild/vcpkg_installed \
+        -DVCPKG_MANIFEST_MODE=OFF \
+        -DOpenCV_DIR="$(dirname "$OPENCV_CONFIG")" \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache; \
+    cmake --build /tmp/select_keyframes-build -j"$(nproc)"; \
+    cmake --install /tmp/select_keyframes-build --prefix /build/install; \
     grep -shoE '[0-9a-f]{64}' "$LOG" openMVS/mybuild/vcpkg-manifest-install.log >> /tmp/vcpkg-used-abis.txt 2>/dev/null || true; \
     rm -rf openMVS/mybuild; \
     python3 /scripts/prune_cache.py --cache-dir "${VCPKG_DEFAULT_BINARY_CACHE}" --max-bytes 5368709120 --touch-abis /tmp/vcpkg-used-abis.txt; \

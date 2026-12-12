@@ -24,12 +24,6 @@ run_stage_function() {
         return 0
     fi
 
-    local fps="${EXTRACT_KEYFRAMES_FPS:-2}"
-    if ! [[ "$fps" =~ ^([0-9]+([.][0-9]+)?|[0-9]+/[0-9]+)$ ]]; then
-        log_err "Invalid EXTRACT_KEYFRAMES_FPS='$fps' (expected a positive number)"
-        return 1
-    fi
-
     mkdir -p "${IMAGES_DIR}"
 
     local video
@@ -58,39 +52,49 @@ run_stage_function() {
         fi
 
         # Extract frames to a temporary directory unique to this video.
-        # OpenMVS no longer ships its ExtractKeyframes tool, so sample frames
-        # with ffmpeg at a fixed rate instead.
+        # select_keyframes is the OpenCV replacement for the quality-aware
+        # ExtractKeyframes tool that OpenMVS removed with its SfM module in
+        # 708bae8: it tracks features between frames, guarantees enough overlap
+        # for matching, and picks the sharpest frame in a short buffer.
         local temp_dir="${WORK_DIR}/tmp/keyframes/${video_name}"
         rm -rf "$temp_dir"
         mkdir -p "$temp_dir"
 
-        log "Extracting keyframes from: $basename (${fps} fps)"
-        if ! ffmpeg -hide_banner -loglevel error -nostdin -i "$video" \
-                -an -vf "fps=${fps}" -q:v 2 \
-                "${temp_dir}/frame_%06d.jpg"; then
-            log_err "  failed to extract frames from: $basename"
+        log "Extracting keyframes from: $basename (feature overlap)"
+        if ! select_keyframes \
+                --input "$video" \
+                --output-dir "$temp_dir" \
+                --prefix "frame" \
+                --overlap "${EXTRACT_KEYFRAMES_OVERLAP:-0.85}" \
+                --detector "${EXTRACT_KEYFRAMES_DETECTOR:-SIFT}" \
+                --max-features "${EXTRACT_KEYFRAMES_MAX_FEATURES:-3000}" \
+                --max-dimension "${EXTRACT_KEYFRAMES_MAX_DIMENSION:-1920}" \
+                ${EXTRACT_KEYFRAMES_ARGS:-}; then
+            log_err "  failed to extract keyframes from: $basename"
             rm -rf "$temp_dir"
             return 1
         fi
 
-        # Rename extracted frames to the pipeline naming convention.
+        # Publish the new frames only after extraction succeeded, replacing any
+        # frames left over from an earlier run of the same video.
+        rm -f "${IMAGES_DIR}/${video_name}_frame_"*.jpg
         local frame_idx=1
         while IFS= read -r -d '' frame; do
             local dest_name="${video_name}_frame_$(printf '%06d' "$frame_idx")"
-            log "  copying: ${dest_name}.jpg"
-            cp "$frame" "${IMAGES_DIR}/${dest_name}.jpg"
+            log "  adding: ${dest_name}.jpg"
+            mv "$frame" "${IMAGES_DIR}/${dest_name}.jpg"
             ((frame_idx++))
-        done < <(find "$temp_dir" -type f -name '*.jpg' -print0 | sort -z)
+        done < <(find "$temp_dir" -maxdepth 1 -type f -name '*.jpg' -print0 | sort -z)
 
         # Cleanup temporary extraction directory
         rm -rf "$temp_dir"
 
         if [[ $frame_idx -eq 1 ]]; then
-            log_err "  no frames extracted from: $basename"
+            log_err "  no keyframes selected from: $basename"
             return 1
         fi
 
-        log "  → extracted $((frame_idx-1)) frames from: $basename"
+        log "  → extracted $((frame_idx-1)) keyframes from: $basename"
     done
 
     if [[ "${EXTRACT_KEYFRAMES_REMOVE_VIDEOS:-false}" == "true" ]]; then

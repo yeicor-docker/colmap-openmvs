@@ -333,16 +333,64 @@ Disabled by default (no assumption about the number of cameras).
 END_VAR
 
 BEGIN_VAR
-EXTRACT_KEYFRAMES_FPS
-Frame sampling rate used when extracting images from videos.
+EXTRACT_KEYFRAMES_OVERLAP
+Minimum feature overlap between consecutive keyframes, between 0 and 1.
 
-Frames are extracted with ffmpeg at this many frames per second. Lower values
-produce fewer images and a faster reconstruction; higher values preserve more
-detail for fast-moving footage. Fractional and ratio values (for example 0.5,
-1, or 1/2) are accepted.
+The extractor tracks features from the current keyframe into every following
+frame. When the fraction of still-tracked features (or the homography overlap
+area) drops below this value, a new keyframe is selected. Higher values
+produce more, closer-spaced keyframes.
 
 Default:
-2
+0.85
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_DETECTOR
+Feature detector used on keyframes: SIFT, AKAZE or ORB.
+
+SIFT is the most robust choice and is recommended for difficult footage. ORB
+is the fastest but less accurate on blurry or low-texture frames.
+
+Default:
+SIFT
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_MAX_DIMENSION
+Longest side of the extracted keyframes in pixels (0 keeps the native
+resolution).
+
+Videos are downscaled before feature tracking and the selected frames are
+written at this resolution. 1920 keeps enough detail for most reconstructions
+while avoiding oversized frames from 4K footage.
+
+Default:
+1920
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_MAX_FEATURES
+Maximum number of keypoints kept per keyframe.
+
+Keypoints are spread over a 4x4 grid so the budget covers the whole frame
+instead of concentrating on the most textured area.
+
+Default:
+3000
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_ARGS
+Additional command-line arguments passed to select_keyframes.
+
+Run select_keyframes --help inside the container for the full list, including
+--min-features, --frame-cache, --blur-size, --jpeg-quality and
+--timestamps-csv. Arguments given here override the corresponding
+EXTRACT_KEYFRAMES_* values.
+
+Default:
+(empty)
 END_VAR
 
 BEGIN_VAR
