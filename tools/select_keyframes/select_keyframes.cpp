@@ -84,6 +84,7 @@ void printUsage(const char* program) {
         << "Usage: " << program << " --input VIDEO --output-dir DIR [options]\n"
         << "\n"
         << "Select quality-aware keyframes from a video for multi-view reconstruction.\n"
+        << "Every decoded frame is evaluated; there is no fixed-fps sampling.\n"
         << "\n"
         << "Required:\n"
         << "  --input PATH             Input video file\n"
@@ -365,9 +366,10 @@ double homographyOverlap(const std::vector<cv::Point2f>& previous,
     }
     if (source.size() < 4) return 0.0;
 
-    const cv::Mat homography =
-        cv::findHomography(source, destination, cv::RANSAC, 3.0, cv::noArray(), 2000, 0.999);
-    if (homography.empty()) return 0.0;
+    cv::Mat inlierMask;
+    const cv::Mat homography = cv::findHomography(source, destination, cv::RANSAC, 3.0, inlierMask,
+                                                  2000, 0.999);
+    if (homography.empty() || cv::countNonZero(inlierMask) < 4) return 0.0;
 
     const std::vector<cv::Point2f> corners = {
         {0.0F, 0.0F},
@@ -375,11 +377,36 @@ double homographyOverlap(const std::vector<cv::Point2f>& previous,
         {static_cast<float>(width - 1), static_cast<float>(height - 1)},
         {0.0F, static_cast<float>(height - 1)},
     };
+
+    // Project the previous image corners into the current image.  A valid
+    // homography must not cross the line at infinity over the image, so every
+    // corner needs the same nonzero homogeneous sign; otherwise the projected
+    // quadrilateral is self-intersecting and its intersection area is
+    // meaningless (it can even exceed the image area).
+    cv::Mat matrix;
+    homography.convertTo(matrix, CV_64F);
+    const double* m = matrix.ptr<double>();
+    int sign = 0;
     std::vector<cv::Point2f> transformed;
-    cv::perspectiveTransform(corners, transformed, homography);
-    const float intersection = cv::intersectConvexConvex(transformed, corners, cv::noArray());
-    return static_cast<double>(intersection) /
-           (static_cast<double>(width) * static_cast<double>(height));
+    transformed.reserve(corners.size());
+    for (const cv::Point2f& corner : corners) {
+        const double w = m[6] * corner.x + m[7] * corner.y + m[8];
+        if (!std::isfinite(w) || std::abs(w) < 1e-9) return 0.0;
+        const int cornerSign = w > 0.0 ? 1 : -1;
+        if (sign == 0) {
+            sign = cornerSign;
+        } else if (cornerSign != sign) {
+            return 0.0;
+        }
+        const double x = (m[0] * corner.x + m[1] * corner.y + m[2]) / w;
+        const double y = (m[3] * corner.x + m[4] * corner.y + m[5]) / w;
+        if (!std::isfinite(x) || !std::isfinite(y)) return 0.0;
+        transformed.emplace_back(static_cast<float>(x), static_cast<float>(y));
+    }
+
+    const double intersection = cv::intersectConvexConvex(transformed, corners, cv::noArray());
+    if (!(intersection > 0.0)) return 0.0;
+    return std::min(1.0, intersection / (static_cast<double>(width) * static_cast<double>(height)));
 }
 
 // Small tolerance above the overlap threshold so a frame that is only
@@ -541,8 +568,9 @@ int run(const Options& options) {
         } else {
             std::cout << "unknown fps";
         }
-        std::cout << ", " << (totalFrames > 0 ? std::to_string(totalFrames) : "?") << " frames -> "
-                  << outputWidth << 'x' << outputHeight << '\n';
+        std::cout << ", " << (totalFrames > 0 ? std::to_string(totalFrames) : "?")
+                  << " frames (evaluating every frame) -> " << outputWidth << 'x' << outputHeight
+                  << '\n';
     }
 
     cv::Ptr<cv::Feature2D> detector = createDetector(options.detector, options.maxFeatures);
@@ -689,8 +717,8 @@ int run(const Options& options) {
         return 1;
     }
     if (!options.quiet) {
-        std::cout << "selected " << writer.count() << " keyframes from " << frameIndex
-                  << " frames\n";
+        std::cout << "selected " << writer.count() << " keyframes after evaluating "
+                  << frameIndex << " frames\n";
     }
     return 0;
 }
