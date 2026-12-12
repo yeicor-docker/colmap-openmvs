@@ -175,8 +175,8 @@ main() {
     }
 
     # List OpenMVS working directories for the available scenes. COLMAP
-    # pipelines use one directory per sparse component; OpenMVS-native
-    # pipelines use the flat layout (openmvs/scene.mvs).
+    # pipelines use one directory per sparse component; legacy workspaces may
+    # use the flat layout (openmvs/scene.mvs).
     openmvs_scene_dirs() {
         local base="${WORK_DIR}/openmvs"
         if [[ -d "${WORK_DIR}/colmap/sparse" ]]; then

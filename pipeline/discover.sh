@@ -330,10 +330,70 @@ It also forces common intrinsics when exporting the reconstruction to OpenMVS.
 This is faster and more accurate when the assumption holds.
 
 Disabled by default (no assumption about the number of cameras).
+END_VAR
 
-Not supported by the OpenMVS-native pipelines (openmvs-full-sparse and
-openmvs-full-dense), because CreateStructure has no equivalent option; using
-it there fails with a clear error.
+BEGIN_VAR
+EXTRACT_KEYFRAMES_OVERLAP
+Overlap threshold between consecutive keyframes, between 0 and 1.
+
+The extractor decodes and evaluates every frame of the video (there is no
+fixed-fps sampling) and tracks features from the current keyframe into each
+following frame. When the fraction of still-tracked features (or the
+homography overlap area) drops below this value, a new keyframe is selected.
+Frames that are still more aligned than this value are never picked, so
+consecutive keyframes add some perspective change instead of being near
+duplicates. Higher values produce more, closer-spaced keyframes.
+
+Default:
+0.85
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_DETECTOR
+Feature detector used on keyframes: SIFT, AKAZE or ORB.
+
+SIFT is the most robust choice and is recommended for difficult footage. ORB
+is the fastest but less accurate on blurry or low-texture frames.
+
+Default:
+SIFT
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_MAX_DIMENSION
+Longest side of the extracted keyframes in pixels (0 keeps the native
+resolution).
+
+Videos are downscaled before feature tracking and the selected frames are
+written at this resolution. 1920 keeps enough detail for most reconstructions
+while avoiding oversized frames from 4K footage.
+
+Default:
+1920
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_MAX_FEATURES
+Maximum number of keypoints kept per keyframe.
+
+Keypoints are spread over a 4x4 grid so the budget covers the whole frame
+instead of concentrating on the most textured area.
+
+Default:
+3000
+END_VAR
+
+BEGIN_VAR
+EXTRACT_KEYFRAMES_ARGS
+Additional command-line arguments passed to select_keyframes.
+
+Run select_keyframes --help inside the container for the full list, including
+--min-features, --frame-cache, --blur-size, --jpeg-quality and
+--timestamps-csv. Arguments given here override the corresponding
+EXTRACT_KEYFRAMES_* values.
+
+Default:
+(empty)
 END_VAR
 
 BEGIN_VAR

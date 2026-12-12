@@ -51,57 +51,51 @@ run_stage_function() {
             continue
         fi
 
-        # Extract frames to a temporary directory unique to this video
+        # Extract frames to a temporary directory unique to this video.
+        # select_keyframes is the OpenCV replacement for the quality-aware
+        # ExtractKeyframes tool that OpenMVS removed with its SfM module in
+        # 708bae8: it tracks features between frames, guarantees enough overlap
+        # for matching while skipping nearly identical views, and picks the
+        # sharpest eligible frame in a short buffer.
         local temp_dir="${WORK_DIR}/tmp/keyframes/${video_name}"
         rm -rf "$temp_dir"
         mkdir -p "$temp_dir"
 
-        log "Extracting keyframes from: $basename"
-        # Auto-detect detector type only if not overridden via EXTRACT_KEYFRAMES_ARGS
-        if ! echo " ${EXTRACT_KEYFRAMES_ARGS:-} " | grep -qE '[-]{1,2}t[ =]|detector-type[ =]'; then
-            local detector_type="SIFTGPU"
-            if ! command -v nvidia-smi &>/dev/null; then
-                detector_type="SIFT"
-            fi
-            EXTRACT_KEYFRAMES_ARGS="-t ${detector_type} ${EXTRACT_KEYFRAMES_ARGS}"
+        log "Extracting keyframes from: $basename (feature overlap)"
+        if ! select_keyframes \
+                --input "$video" \
+                --output-dir "$temp_dir" \
+                --prefix "frame" \
+                --overlap "${EXTRACT_KEYFRAMES_OVERLAP:-0.85}" \
+                --detector "${EXTRACT_KEYFRAMES_DETECTOR:-SIFT}" \
+                --max-features "${EXTRACT_KEYFRAMES_MAX_FEATURES:-3000}" \
+                --max-dimension "${EXTRACT_KEYFRAMES_MAX_DIMENSION:-1920}" \
+                ${EXTRACT_KEYFRAMES_ARGS:-}; then
+            log_err "  failed to extract keyframes from: $basename"
+            rm -rf "$temp_dir"
+            return 1
         fi
-        ExtractKeyframes \
-            -i "$video" \
-            -d "$temp_dir" \
-            ${EXTRACT_KEYFRAMES_ARGS}
 
-        # Rename and convert extracted frames (removes temp files)
+        # Publish the new frames only after extraction succeeded, replacing any
+        # frames left over from an earlier run of the same video.
+        rm -f "${IMAGES_DIR}/${video_name}_frame_"*.jpg
         local frame_idx=1
-        set +x 2>/dev/null  # Suppress verbose tracing inside per-frame loop
         while IFS= read -r -d '' frame; do
-            local ext="${frame##*.}"
-            local ext_lower
-            ext_lower=$(echo "$ext" | tr '[:upper:]' '[:lower:]')
-
-            # Pad frame index to 4 digits for consistent sorting
-            local dest_name="${video_name}_frame_$(printf '%06d' $frame_idx)"
-
-            if [[ "$ext_lower" == "jxl" ]]; then
-                # JXL is not supported by COLMAP → convert to JPEG
-                log "  converting: ${dest_name}.jpg"
-                djxl "$frame" "${IMAGES_DIR}/${dest_name}.jpg" >/dev/null 2>&1 || {
-                    log_err "  failed to convert: $frame"
-                    return 1
-                }
-            else
-                # Copy non-JXL formats as-is with renamed filename
-                log "  copying: ${dest_name}.${ext}"
-                cp "$frame" "${IMAGES_DIR}/${dest_name}.${ext}"
-            fi
-
+            local dest_name="${video_name}_frame_$(printf '%06d' "$frame_idx")"
+            log "  adding: ${dest_name}.jpg"
+            mv "$frame" "${IMAGES_DIR}/${dest_name}.jpg"
             ((frame_idx++))
-        done < <(find "$temp_dir" -type f -print0 | sort -z)
-        set -x 2>/dev/null  # Re-enable verbose tracing
+        done < <(find "$temp_dir" -maxdepth 1 -type f -name '*.jpg' -print0 | sort -z)
 
         # Cleanup temporary extraction directory
         rm -rf "$temp_dir"
 
-        log "  → extracted $((frame_idx-1)) frames from: $basename"
+        if [[ $frame_idx -eq 1 ]]; then
+            log_err "  no keyframes selected from: $basename"
+            return 1
+        fi
+
+        log "  → extracted $((frame_idx-1)) keyframes from: $basename"
     done
 
     if [[ "${EXTRACT_KEYFRAMES_REMOVE_VIDEOS:-false}" == "true" ]]; then
