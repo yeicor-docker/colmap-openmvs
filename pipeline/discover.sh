@@ -330,10 +330,19 @@ It also forces common intrinsics when exporting the reconstruction to OpenMVS.
 This is faster and more accurate when the assumption holds.
 
 Disabled by default (no assumption about the number of cameras).
+END_VAR
 
-Not supported by the OpenMVS-native pipelines (openmvs-full-sparse and
-openmvs-full-dense), because CreateStructure has no equivalent option; using
-it there fails with a clear error.
+BEGIN_VAR
+EXTRACT_KEYFRAMES_FPS
+Frame sampling rate used when extracting images from videos.
+
+Frames are extracted with ffmpeg at this many frames per second. Lower values
+produce fewer images and a faster reconstruction; higher values preserve more
+detail for fast-moving footage. Fractional and ratio values (for example 0.5,
+1, or 1/2) are accepted.
+
+Default:
+2
 END_VAR
 
 BEGIN_VAR

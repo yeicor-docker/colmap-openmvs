@@ -24,6 +24,12 @@ run_stage_function() {
         return 0
     fi
 
+    local fps="${EXTRACT_KEYFRAMES_FPS:-2}"
+    if ! [[ "$fps" =~ ^([0-9]+([.][0-9]+)?|[0-9]+/[0-9]+)$ ]]; then
+        log_err "Invalid EXTRACT_KEYFRAMES_FPS='$fps' (expected a positive number)"
+        return 1
+    fi
+
     mkdir -p "${IMAGES_DIR}"
 
     local video
@@ -51,55 +57,38 @@ run_stage_function() {
             continue
         fi
 
-        # Extract frames to a temporary directory unique to this video
+        # Extract frames to a temporary directory unique to this video.
+        # OpenMVS no longer ships its ExtractKeyframes tool, so sample frames
+        # with ffmpeg at a fixed rate instead.
         local temp_dir="${WORK_DIR}/tmp/keyframes/${video_name}"
         rm -rf "$temp_dir"
         mkdir -p "$temp_dir"
 
-        log "Extracting keyframes from: $basename"
-        # Auto-detect detector type only if not overridden via EXTRACT_KEYFRAMES_ARGS
-        if ! echo " ${EXTRACT_KEYFRAMES_ARGS:-} " | grep -qE '[-]{1,2}t[ =]|detector-type[ =]'; then
-            local detector_type="SIFTGPU"
-            if ! command -v nvidia-smi &>/dev/null; then
-                detector_type="SIFT"
-            fi
-            EXTRACT_KEYFRAMES_ARGS="-t ${detector_type} ${EXTRACT_KEYFRAMES_ARGS}"
+        log "Extracting keyframes from: $basename (${fps} fps)"
+        if ! ffmpeg -hide_banner -loglevel error -nostdin -i "$video" \
+                -an -vf "fps=${fps}" -q:v 2 \
+                "${temp_dir}/frame_%06d.jpg"; then
+            log_err "  failed to extract frames from: $basename"
+            rm -rf "$temp_dir"
+            return 1
         fi
-        ExtractKeyframes \
-            -i "$video" \
-            -d "$temp_dir" \
-            ${EXTRACT_KEYFRAMES_ARGS}
 
-        # Rename and convert extracted frames (removes temp files)
+        # Rename extracted frames to the pipeline naming convention.
         local frame_idx=1
-        set +x 2>/dev/null  # Suppress verbose tracing inside per-frame loop
         while IFS= read -r -d '' frame; do
-            local ext="${frame##*.}"
-            local ext_lower
-            ext_lower=$(echo "$ext" | tr '[:upper:]' '[:lower:]')
-
-            # Pad frame index to 4 digits for consistent sorting
-            local dest_name="${video_name}_frame_$(printf '%06d' $frame_idx)"
-
-            if [[ "$ext_lower" == "jxl" ]]; then
-                # JXL is not supported by COLMAP → convert to JPEG
-                log "  converting: ${dest_name}.jpg"
-                djxl "$frame" "${IMAGES_DIR}/${dest_name}.jpg" >/dev/null 2>&1 || {
-                    log_err "  failed to convert: $frame"
-                    return 1
-                }
-            else
-                # Copy non-JXL formats as-is with renamed filename
-                log "  copying: ${dest_name}.${ext}"
-                cp "$frame" "${IMAGES_DIR}/${dest_name}.${ext}"
-            fi
-
+            local dest_name="${video_name}_frame_$(printf '%06d' "$frame_idx")"
+            log "  copying: ${dest_name}.jpg"
+            cp "$frame" "${IMAGES_DIR}/${dest_name}.jpg"
             ((frame_idx++))
-        done < <(find "$temp_dir" -type f -print0 | sort -z)
-        set -x 2>/dev/null  # Re-enable verbose tracing
+        done < <(find "$temp_dir" -type f -name '*.jpg' -print0 | sort -z)
 
         # Cleanup temporary extraction directory
         rm -rf "$temp_dir"
+
+        if [[ $frame_idx -eq 1 ]]; then
+            log_err "  no frames extracted from: $basename"
+            return 1
+        fi
 
         log "  → extracted $((frame_idx-1)) frames from: $basename"
     done

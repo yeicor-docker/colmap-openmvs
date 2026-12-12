@@ -11,7 +11,7 @@ If you just want an easy-to-use cross-platform app, see [colmap-openmvs-app](htt
 - **Latest Development Versions**: Always up-to-date with automated, tested builds.
 - **Dockerized**: Run anywhere with a single command; no dependency hell.
 - **Intelligent Caching**: Only re-runs steps when inputs change.
-- **Pluggable Pipelines**: Choose between COLMAP-based or OpenMVS-native SfM, with sparse or dense variants, via the `PIPELINE` environment variable.
+- **Pluggable Pipelines**: Choose between sparse or dense OpenMVS reconstruction, via the `PIPELINE` environment variable.
 - **Verbose Logging & Dry-Run**: Debug and inspect every step, or simulate runs without execution.
 - **User Mapping**: Use `-u $(id -u):$(id -g)` for proper file permissions on output.
 - **Comprehensive Help**: `--help` provides detailed info about all embedded tools and configuration options.
@@ -34,6 +34,8 @@ Place your images in a directory with a subfolder called `images/` and/or `video
 ```
 
 If you provide videos, keyframes are automatically extracted into `images/` on the first pipeline run. You may provide both `images/` and `videos/` simultaneously — existing images are preserved and videos add additional frames.
+
+Frames are sampled at 2 fps by default. Set `EXTRACT_KEYFRAMES_FPS` (for example `1` or `0.5`) to trade reconstruction detail for processing speed.
 
 2. **(Optional) Add a custom config**  
 
