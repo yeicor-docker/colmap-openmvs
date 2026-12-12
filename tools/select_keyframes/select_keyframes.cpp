@@ -14,11 +14,13 @@
  *   - keep the keyframe while the tracked-feature overlap and the homography
  *     overlap stay above the threshold,
  *   - when either drops, pick the sharpest frame from a small recent buffer
- *     instead of blindly taking the trigger frame.
+ *     instead of blindly taking the trigger frame; frames that are still
+ *     nearly aligned with the previous keyframe are not eligible, so every
+ *     pair of consecutive keyframes adds some perspective change.
  *
- * Compared to fixed-fps sampling this rejects blurry frames, adapts the frame
- * rate to the camera motion, and guarantees enough shared view for COLMAP to
- * match consecutive keyframes.
+ * Compared to fixed-fps sampling this rejects blurry and redundant frames,
+ * adapts the frame rate to the camera motion, and guarantees enough shared
+ * view for COLMAP to match consecutive keyframes.
  *
  * The selection strategy follows OpenMVS's SFM::KeyframeExtractor (Boost
  * Software License); this is an independent implementation using only OpenCV.
@@ -43,6 +45,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -88,11 +91,11 @@ void printUsage(const char* program) {
         << "\n"
         << "Selection:\n"
         << "  --prefix NAME            Output filename prefix (default: keyframe)\n"
-        << "  --overlap FLOAT          Minimum overlap between keyframes, 0-1 (default: 0.85)\n"
+        << "  --overlap FLOAT          Overlap threshold between keyframes, 0-1 (default: 0.85)\n"
         << "  --detector NAME          SIFT, AKAZE or ORB (default: SIFT)\n"
         << "  --max-features N         Keypoints kept per keyframe (default: 3000)\n"
         << "  --min-features N         Minimum keypoints for a usable keyframe (default: 60)\n"
-        << "  --frame-cache N          Recent frames considered for sharpness (default: 6)\n"
+        << "  --frame-cache N          Recent frames considered when choosing (default: 6)\n"
         << "  --blur-size N            Gaussian blur for optical flow, odd number (default: 0)\n"
         << "\n"
         << "Output:\n"
@@ -379,17 +382,36 @@ double homographyOverlap(const std::vector<cv::Point2f>& previous,
            (static_cast<double>(width) * static_cast<double>(height));
 }
 
-size_t chooseSharpestIndex(const std::deque<CachedFrame>& cache) {
-    // Start from the newest frame so that, when sharpness is similar, the most
-    // recent frame wins.  Only switch to an older frame when it is clearly
-    // sharper (the same 5% rule used by OpenMVS).
-    size_t best = cache.size() - 1;
-    double bestSharpness = cache[best].sharpness;
-    for (size_t i = best; i-- > 0;) {
-        if (cache[i].sharpness > bestSharpness * 1.05) {
+// Small tolerance above the overlap threshold so a frame that is only
+// marginally more aligned than the trigger can still win on sharpness.
+constexpr double kOverlapMargin = 0.02;
+
+std::optional<size_t> chooseSharpestIndex(const std::deque<CachedFrame>& cache,
+                                          double maxOverlap) {
+    // Only consider frames that are at least as different from the previous
+    // keyframe as the frame that triggered the selection.  Frames with both
+    // overlap metrics above maxOverlap are nearly aligned with the previous
+    // keyframe: they add little perspective change and make matching harder
+    // to turn into a useful baseline.
+    //
+    // Among the eligible frames start from the newest one, so similar
+    // sharpness prefers the most recent (largest baseline) frame, and switch
+    // to an older one only when it is clearly sharper (the 5% rule used by
+    // OpenMVS).
+    std::optional<size_t> best;
+    double bestSharpness = 0.0;
+    for (size_t i = cache.size(); i-- > 0;) {
+        const CachedFrame& frame = cache[i];
+        if (frame.ratio > maxOverlap && frame.area > maxOverlap) continue;
+        if (!best || frame.sharpness > bestSharpness * 1.05) {
             best = i;
-            bestSharpness = cache[i].sharpness;
+            bestSharpness = frame.sharpness;
         }
+    }
+    if (!best && !cache.empty()) {
+        // The frame that triggered the selection always qualifies; keep a
+        // fallback so a degenerate cache can never stall the extraction.
+        best = cache.size() - 1;
     }
     return best;
 }
@@ -592,8 +614,12 @@ int run(const Options& options) {
         while (cache.size() > static_cast<size_t>(options.frameCache)) cache.pop_front();
 
         if (isKeyframe) {
-            const size_t best = chooseSharpestIndex(cache);
-            CachedFrame& chosen = cache[best];
+            // Allow a small margin above the threshold for metric noise, but
+            // never pick a frame that is clearly more aligned than the trigger.
+            const std::optional<size_t> best =
+                chooseSharpestIndex(cache, options.overlap + kOverlapMargin);
+            if (!best) break;
+            CachedFrame& chosen = cache[*best];
             std::string error;
             const bool written = writer.write(chosen, error);
             if (!error.empty()) {
@@ -635,20 +661,24 @@ int run(const Options& options) {
 
     // If the tail of the video was not selected and does not fully overlap the
     // last keyframe, add the sharpest remaining frame (OpenMVS does the same).
+    // Frames that are fully aligned with the last keyframe are skipped, so the
+    // tail only adds a view when it contributes some perspective change.
     if (!fatal && !cache.empty() && (lastRatio < 0.95 || lastArea < 0.95)) {
-        const size_t best = chooseSharpestIndex(cache);
-        std::string error;
-        const bool written = writer.write(cache[best], error);
-        if (!error.empty()) {
-            std::cerr << "error: " << error << '\n';
-            fatal = true;
-        } else if (written && !options.quiet) {
-            const KeyframeWriter::SelectedFrame& selected = writer.last();
-            std::cout << "  keyframe " << writer.count() << ": frame " << selected.index << " ("
-                      << std::fixed << std::setprecision(3) << selected.timestamp << "s), overlap "
-                      << selected.ratio << '/' << selected.area << ", sharpness "
-                      << std::setprecision(1) << selected.sharpness << ", " << selected.features
-                      << " features\n";
+        const std::optional<size_t> best = chooseSharpestIndex(cache, 0.95);
+        if (best) {
+            std::string error;
+            const bool written = writer.write(cache[*best], error);
+            if (!error.empty()) {
+                std::cerr << "error: " << error << '\n';
+                fatal = true;
+            } else if (written && !options.quiet) {
+                const KeyframeWriter::SelectedFrame& selected = writer.last();
+                std::cout << "  keyframe " << writer.count() << ": frame " << selected.index
+                          << " (" << std::fixed << std::setprecision(3) << selected.timestamp
+                          << "s), overlap " << selected.ratio << '/' << selected.area
+                          << ", sharpness " << std::setprecision(1) << selected.sharpness << ", "
+                          << selected.features << " features\n";
+            }
         }
     }
 

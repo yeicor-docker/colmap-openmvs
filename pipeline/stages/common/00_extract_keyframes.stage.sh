@@ -55,7 +55,8 @@ run_stage_function() {
         # select_keyframes is the OpenCV replacement for the quality-aware
         # ExtractKeyframes tool that OpenMVS removed with its SfM module in
         # 708bae8: it tracks features between frames, guarantees enough overlap
-        # for matching, and picks the sharpest frame in a short buffer.
+        # for matching while skipping nearly identical views, and picks the
+        # sharpest eligible frame in a short buffer.
         local temp_dir="${WORK_DIR}/tmp/keyframes/${video_name}"
         rm -rf "$temp_dir"
         mkdir -p "$temp_dir"

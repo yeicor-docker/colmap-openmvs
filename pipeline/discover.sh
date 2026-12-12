@@ -334,11 +334,13 @@ END_VAR
 
 BEGIN_VAR
 EXTRACT_KEYFRAMES_OVERLAP
-Minimum feature overlap between consecutive keyframes, between 0 and 1.
+Overlap threshold between consecutive keyframes, between 0 and 1.
 
 The extractor tracks features from the current keyframe into every following
 frame. When the fraction of still-tracked features (or the homography overlap
-area) drops below this value, a new keyframe is selected. Higher values
+area) drops below this value, a new keyframe is selected. Frames that are
+still more aligned than this value are never picked, so consecutive keyframes
+add some perspective change instead of being near duplicates. Higher values
 produce more, closer-spaced keyframes.
 
 Default:
