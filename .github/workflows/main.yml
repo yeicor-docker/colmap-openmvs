@@ -242,25 +242,23 @@ jobs:
         with:
           name: docker-image-cpu-${{ matrix.arch }}-Release-${{ needs.meta.outputs.tag }}
       - run: docker load -i docker-image-*.tar && rm docker-image-*.tar
-      - name: Download ETH3D dataset and create test video
+      - name: Download test images and create test video
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg imagemagick
-          # CC BY-NC-SA 4.0: https://www.eth3d.net/datasets
+          sudo apt-get install -y ffmpeg
+          # Bundler's "kermit" example: 11 images, 640x480, enough
+          # overlap for a stable reconstruction.
           mkdir -p tmp_frames test_obj/videos
-          curl -L -o dataset.7z https://www.eth3d.net/data/door_dslr_jpg.7z
-          7z x dataset.7z -otmp
-          find tmp -type f -name "*.JPG" -exec mv {} tmp_frames/ \;
-          # Downscale to speed up testing
-          find tmp_frames -type f -name "*.JPG" -exec mogrify -resize 25% {} \;
-          rm -rf tmp dataset.7z
-          # Rename frames to sequential numbers for reliable ordering
-          i=0; for f in $(find tmp_frames -name '*.JPG' -print | sort); do
-            mv "$f" "tmp_frames/$(printf '%06d' $i).jpg"
-            i=$((i+1))
+          commit="a35a8f589b7b8419f43f9e41553a84522faa6f9e"
+          for i in $(seq 0 10); do
+            printf -v src '%03d' "$i"
+            printf -v dst '%06d' "$i"
+            curl -fsSL \
+              "https://raw.githubusercontent.com/snavely/bundler_sfm/${commit}/examples/kermit/kermit${src}.jpg" \
+              -o "tmp_frames/${dst}.jpg"
           done
-          # Create video from the numbered image sequence (2 fps)
-          ffmpeg -framerate 2 -i 'tmp_frames/%06d.jpg' \
+          # Create video from the numbered image sequence (1 fps)
+          ffmpeg -framerate 1 -i 'tmp_frames/%06d.jpg' \
             -c:v libx264 -pix_fmt yuv420p -preset ultrafast -y \
             test_obj/videos/dataset.mp4
           rm -rf tmp_frames
